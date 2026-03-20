@@ -26,10 +26,12 @@ import {
   CHAR_UUID_RX,
   CHAR_UUID_TX,
   buildNavigationPacket,
+  buildNavigationIconPackets,
   buildStopNavigationPacket,
   buildTimePacket,
   chunkPacket,
 } from './chronosProtocol';
+import { ICONS } from './icons';
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 const ESP32_DEVICE_NAME = 'ESP32-Nav';
@@ -49,6 +51,7 @@ let txCharId = null;
 
 let isScanning = false;
 let reconnectTimer = null;
+let lastSentIconId = null;
 
 // Callbacks
 let onConnectionChange = null;
@@ -116,7 +119,7 @@ export function scanForDevice(timeoutMs = SCAN_TIMEOUT_MS) {
     console.log('[BLE] Starting scan for', ESP32_DEVICE_NAME);
 
     bleManager.startDeviceScan(
-      [SERVICE_UUID], // Filter by NUS service UUID
+      null, // Fix Android 12+ caching dropping UUIDs from advertisements
       { allowDuplicates: false },
       (error, device) => {
         if (error) {
@@ -276,12 +279,25 @@ export async function writePacket(packet) {
 
 /**
  * Send navigation data to the ESP32.
- * @param {Object} nav - Navigation data (title, duration, distance, eta, directions, speed)
+ * @param {Object} nav - Navigation data (title, duration, distance, eta, directions, speed, iconKey)
  * @returns {Promise<boolean>}
  */
 export async function sendNavigation(nav) {
   console.log('[BLE] Sending navigation:', JSON.stringify(nav));
-  const packet = buildNavigationPacket(nav);
+
+  const iconInfo = ICONS[nav.iconKey] || ICONS.UP;
+  const iconId = iconInfo.id;
+  
+  if (lastSentIconId !== iconId) {
+    console.log('[BLE] Icon changed, sending new icon packets for', nav.iconKey);
+    const iconPackets = buildNavigationIconPackets(iconId, iconInfo.data);
+    for (const pkt of iconPackets) {
+      await writePacket(pkt);
+    }
+    lastSentIconId = iconId;
+  }
+
+  const packet = buildNavigationPacket(nav, iconId);
   console.log('[BLE] Nav packet hex:', packet.toString('hex'));
   return writePacket(packet);
 }
@@ -292,6 +308,7 @@ export async function sendNavigation(nav) {
  */
 export async function stopNavigation() {
   console.log('[BLE] Stopping navigation');
+  lastSentIconId = null;
   const packet = buildStopNavigationPacket();
   return writePacket(packet);
 }
@@ -340,6 +357,7 @@ export async function disconnect() {
     connectedDevice = null;
     rxCharId = null;
     txCharId = null;
+    lastSentIconId = null;
     onConnectionChange(false, 'Disconnected by user');
   }
 }

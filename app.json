@@ -7,7 +7,7 @@
     "icon": "./assets/images/icon.png",
     "scheme": "bikerapp",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": false,
+    "newArchEnabled": true,
     "android": {
       "package": "com.dpbikerapp",
       "adaptiveIcon": {

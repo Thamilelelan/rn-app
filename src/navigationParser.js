@@ -207,8 +207,17 @@ export function parseNavigationNotification(notifTitle, notifText) {
     directionsStr = `${directionsStr} · ${street}`;
   }
 
+  // Helper to extract an icon key based on the direction string
+  const getIconKey = (dir) => {
+    const d = (dir || '').toLowerCase();
+    if (d.includes('left') || d.includes('u-turn')) return 'LEFT';
+    if (d.includes('right')) return 'RIGHT';
+    return 'UP';
+  };
+
   // Truncate strings for the ESP32 display (OLED is 128px wide, ~21 chars at size 1)
-  const truncate = (str, max = 40) => str ? str.substring(0, max) : '';
+  // CRITICAL: Aggressively trim to fix alignment on ESP32 LCD/OLED
+  const truncate = (str, max = 40) => str ? str.trim().substring(0, max).trim() : '';
 
   return {
     title: truncate(nextTurnDist || titleRemaining, 20),       // Distance to next maneuver
@@ -217,6 +226,7 @@ export function parseNavigationNotification(notifTitle, notifText) {
     distance: truncate(totalDistance || duration, 20),             // Total distance
     eta: truncate(eta, 15),                                       // ETA
     speed: '',                                                     // Not available from notifications
+    iconKey: getIconKey(direction),                               // 'LEFT', 'RIGHT', 'UP'
     rawTitle: notifTitle || '',
     rawText: notifText || '',
   };

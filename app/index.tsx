@@ -1,16 +1,3 @@
-/**
- * BikerApp - Main Screen
- * 
- * Bridges Google Maps navigation notifications to ESP32 via BLE.
- * 
- * Flow:
- *   1. User grants Notification Access permission
- *   2. App scans and connects to ESP32-Nav via BLE
- *   3. Google Maps notifications are intercepted by NotificationListenerService
- *   4. Notification data is parsed and sent to ESP32 using Chronos protocol
- *   5. ESP32 displays navigation on its OLED screen
- */
-
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
@@ -23,8 +10,10 @@ import {
   Platform,
   PermissionsAndroid,
   AppState,
-  Alert,
+  SafeAreaView,
+  StatusBar
 } from 'react-native';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 
 import {
   initBLE,
@@ -45,7 +34,6 @@ const { NavigationNotificationModule } = NativeModules;
 
 // ─── Main App Component ────────────────────────────────────────────────────────
 export default function HomeScreen() {
-  // Navigation data type
   interface NavData {
     title: string;
     directions: string;
@@ -53,6 +41,7 @@ export default function HomeScreen() {
     distance: string;
     eta: string;
     speed: string;
+    iconKey?: string;
     rawTitle: string;
     rawText: string;
   }
@@ -62,45 +51,40 @@ export default function HomeScreen() {
   const [bleStatus, setBleStatus] = useState('Disconnected');
   const [notifEnabled, setNotifEnabled] = useState(false);
   const [currentNav, setCurrentNav] = useState<NavData | null>(null);
-  const [logs, setLogs] = useState<string[]>([]);
+  const [logs, setLogs] = useState<{msg: string, icon: string, color: string}[]>([]);
   const [scanning, setScanning] = useState(false);
 
   const appState = useRef(AppState.currentState);
-  const logsRef = useRef<string[]>([]);
+  const logsRef = useRef<{msg: string, icon: string, color: string}[]>([]);
 
   // ─── Logging ─────────────────────────────────────────────────────────────
-  const addLog = useCallback((message: string) => {
-    const time = new Date().toLocaleTimeString();
-    const entry = `[${time}] ${message}`;
-    logsRef.current = [entry, ...logsRef.current.slice(0, 49)]; // Keep last 50
+  const addLog = useCallback((message: string, icon = 'info', color = '#8b949e') => {
+    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const entry = { msg: `[${time}] ${message}`, icon, color };
+    logsRef.current = [entry, ...logsRef.current.slice(0, 49)];
     setLogs([...logsRef.current]);
-    console.log(entry);
+    console.log(entry.msg);
   }, []);
 
   // ─── Request BLE Permissions ─────────────────────────────────────────────
   const requestBLEPermissions = useCallback(async () => {
     if (Platform.OS !== 'android') return true;
-
     try {
       const permissions = [
         PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
         PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
         PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
       ];
-
       const results = await PermissionsAndroid.requestMultiple(permissions);
-      const allGranted = Object.values(results).every(
-        (r) => r === PermissionsAndroid.RESULTS.GRANTED
-      );
-
+      const allGranted = Object.values(results).every((r) => r === PermissionsAndroid.RESULTS.GRANTED);
       if (!allGranted) {
-        addLog('⚠️ Some BLE permissions were denied');
+        addLog('Some BLE permissions denied', 'alert-triangle', '#f59e0b');
       } else {
-        addLog('✅ BLE permissions granted');
+        addLog('BLE permissions granted', 'check-circle', '#10b981');
       }
       return allGranted;
     } catch (error: any) {
-      addLog(`❌ Permission error: ${error?.message}`);
+      addLog(`Permission error: ${error?.message}`, 'x-circle', '#ef4444');
       return false;
     }
   }, [addLog]);
@@ -110,10 +94,14 @@ export default function HomeScreen() {
     try {
       const enabled = await NavigationNotificationModule.isNotificationServiceEnabled();
       setNotifEnabled(enabled);
-      addLog(enabled ? '✅ Notification access granted' : '⚠️ Notification access NOT granted');
+      if (enabled) {
+        addLog('Notification access verified', 'check-circle', '#10b981');
+      } else {
+        addLog('Notification access missing', 'bell-off', '#f59e0b');
+      }
       return enabled;
     } catch (error: any) {
-      addLog(`❌ Error checking notification access: ${error?.message}`);
+      addLog(`Access error: ${error?.message}`, 'alert-circle', '#ef4444');
       return false;
     }
   }, [addLog]);
@@ -122,14 +110,14 @@ export default function HomeScreen() {
   const handleConnect = useCallback(async () => {
     setScanning(true);
     setBleStatus('Scanning...');
-    addLog('🔍 Scanning for ESP32-Nav...');
+    addLog('Scanning for ESP32', 'search', '#3b82f6');
 
     const connected = await scanAndConnect();
     setScanning(false);
 
     if (!connected) {
       setBleStatus('Not found');
-      addLog('❌ Could not find or connect to ESP32-Nav');
+      addLog('Could not connect to ESP32', 'x-circle', '#ef4444');
     }
   }, [addLog]);
 
@@ -138,7 +126,7 @@ export default function HomeScreen() {
     setBleConnected(false);
     setBleStatus('Disconnected');
     setCurrentNav(null);
-    addLog('🔌 Disconnected from ESP32');
+    addLog('Disconnected by user', 'bluetooth', '#64748b');
   }, [addLog]);
 
   // ─── Initialize ──────────────────────────────────────────────────────────
@@ -146,37 +134,32 @@ export default function HomeScreen() {
     let isMounted = true;
 
     const init = async () => {
-      addLog('🚀 BikerApp starting...');
-
-      // Init BLE manager
+      addLog('App booting up...', 'power', '#3b82f6');
+      
       initBLE({
         onConnectionChange: (connected, info) => {
           if (!isMounted) return;
           setBleConnected(connected);
-          setBleStatus(connected ? `Connected: ${info}` : info || 'Disconnected');
-          addLog(connected ? `✅ BLE connected: ${info}` : `🔌 BLE: ${info}`);
+          setBleStatus(connected ? `Connected` : info || 'Disconnected');
+          addLog(connected ? `BLE Active` : `BLE: ${info}`, connected ? 'bluetooth' : 'bluetooth', connected ? '#10b981' : '#64748b');
         },
         onDataReceived: (data) => {
-          addLog(`📥 ESP32 → [${data.length} bytes]`);
+          // Silent log for raw incoming data to avoid clutter
         },
         onScanResult: (name) => {
-          addLog(`📡 Found device: ${name}`);
+          addLog(`Found device: ${name}`, 'smartphone', '#8b5cf6');
         },
         onError: (error) => {
-          addLog(`❌ BLE Error: ${error}`);
+          addLog(`Error: ${error}`, 'alert-circle', '#ef4444');
         },
       });
 
-      // Request BLE permissions
       await requestBLEPermissions();
-
-      // Check notification access
       await checkNotificationAccess();
     };
 
     init();
 
-    // Re-check notification access when app returns to foreground
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (appState.current.match(/background/) && nextState === 'active') {
         checkNotificationAccess();
@@ -191,45 +174,31 @@ export default function HomeScreen() {
     };
   }, []);
 
-  // ─── Listen for Navigation Notifications ─────────────────────────────────
+  // ─── Listen for Notifications ────────────────────────────────────────────
   useEffect(() => {
     const eventEmitter = new NativeEventEmitter(NavigationNotificationModule);
-
-    // Navigation notification received
     const navSub = eventEmitter.addListener('onNavigationNotification', (event) => {
       const { title, text } = event;
-      addLog(`🗺️ Maps: "${title}" — "${text}"`);
-
-      // Check if this is actually a navigation instruction
+      
       if (!isNavigationNotification(title, text)) {
-        addLog('⏭️ Not a navigation instruction, skipped');
-        return;
+        return; // Ignore non-navigation updates silently
       }
 
-      // Parse notification into Chronos navigation fields
       const parsed = parseNavigationNotification(title, text);
       setCurrentNav(parsed);
-      addLog(`📤 → title: "${parsed.title}", dir: "${parsed.directions}"`);
+      addLog(`Nav Update: ${parsed.directions}`, 'map-pin', '#3b82f6');
 
-      // Send to ESP32 if connected
       if (isConnected()) {
-        sendNavigation(parsed).then((ok) => {
-          addLog(ok ? '✅ Navigation sent to ESP32' : '❌ Failed to send navigation');
-        });
-      } else {
-        addLog('⚠️ Not connected to ESP32, data not sent');
+        sendNavigation(parsed).catch(() => addLog('Sync failed', 'x', '#ef4444'));
       }
     });
 
-    // Navigation stopped
     const stopSub = eventEmitter.addListener('onNavigationStopped', () => {
-      addLog('🛑 Navigation stopped');
+      addLog('Navigation ended', 'stop-circle', '#f59e0b');
       setCurrentNav(null);
 
       if (isConnected()) {
-        stopNavigation().then((ok) => {
-          addLog(ok ? '✅ Stop command sent to ESP32' : '❌ Failed to send stop command');
-        });
+        stopNavigation().catch(() => addLog('Stop cmd failed', 'x', '#ef4444'));
       }
     });
 
@@ -239,41 +208,106 @@ export default function HomeScreen() {
     };
   }, [addLog]);
 
+  // ─── Helpers ─────────────────────────────────────────────────────────────
+  const getNavDirectionIcon = (key?: string) => {
+    switch (key) {
+      case 'LEFT': return 'corner-up-left';
+      case 'RIGHT': return 'corner-up-right';
+      default: return 'arrow-up';
+    }
+  };
+
   // ─── Render ──────────────────────────────────────────────────────────────
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
+      
       {/* Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>🏍️ BikerApp</Text>
-        <Text style={styles.headerSubtitle}>ESP32 Navigation Bridge</Text>
+        <View style={styles.headerTitleRow}>
+          <MaterialCommunityIcons name="motorcycle" size={28} color="#3b82f6" />
+          <Text style={styles.headerTitle}>BikerApp</Text>
+        </View>
+        <Text style={styles.headerSubtitle}>Chronos ESP32 Bridge</Text>
       </View>
 
-      <ScrollView style={styles.content} contentContainerStyle={styles.contentInner}>
-        {/* Connection Status Card */}
+      <ScrollView style={styles.content} contentContainerStyle={styles.contentInner} showsVerticalScrollIndicator={false}>
+        
+        {/* Navigation Display Card */}
+        <View style={[styles.card, styles.highlightCard]}>
+          <View style={styles.cardHeader}>
+            <Feather name="map" size={20} color="#60a5fa" />
+            <Text style={styles.cardTitle}>Live Navigation</Text>
+          </View>
+          
+          {currentNav ? (
+            <View style={styles.navActiveContainer}>
+              <View style={styles.navTopRow}>
+                <View style={styles.iconBox}>
+                  <Feather name={getNavDirectionIcon(currentNav.iconKey)} size={36} color="#ffffff" />
+                </View>
+                <View style={styles.navPrimaryInfo}>
+                  <Text style={styles.navTitle} numberOfLines={1}>{currentNav.title || 'Proceed'}</Text>
+                  <Text style={styles.navDirections} numberOfLines={2}>{currentNav.directions || 'Follow route'}</Text>
+                </View>
+              </View>
+              <View style={styles.navStatsRow}>
+                <View style={styles.navStatItem}>
+                  <Feather name="clock" size={14} color="#94a3b8" />
+                  <Text style={styles.navStatText}>{currentNav.duration || '--'}</Text>
+                </View>
+                <View style={styles.navStatItem}>
+                  <Feather name="navigation" size={14} color="#94a3b8" />
+                  <Text style={styles.navStatText}>{currentNav.distance || '--'}</Text>
+                </View>
+                <View style={styles.navStatItem}>
+                  <Feather name="calendar" size={14} color="#94a3b8" />
+                  <Text style={styles.navStatText}>{currentNav.eta || '--'}</Text>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.navEmptyContainer}>
+              <Feather name="compass" size={48} color="#334155" />
+              <Text style={styles.navEmptyText}>No active route</Text>
+              <Text style={styles.navEmptySub}>Start navigation in Google Maps</Text>
+            </View>
+          )}
+        </View>
+
+        {/* Connection Card */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>BLE Connection</Text>
+          <View style={styles.cardHeader}>
+            <Feather name="bluetooth" size={20} color="#cbd5e1" />
+            <Text style={styles.cardTitle}>Device Connection</Text>
+          </View>
           <View style={styles.statusRow}>
-            <View style={[styles.statusDot, bleConnected ? styles.dotGreen : styles.dotRed]} />
+            <View style={[styles.statusDot, bleConnected ? styles.dotGreen : styles.dotGray]} />
             <Text style={styles.statusText}>{bleStatus}</Text>
           </View>
           <TouchableOpacity
             style={[styles.button, scanning ? styles.buttonDisabled : (bleConnected ? styles.buttonDanger : styles.buttonPrimary)]}
             onPress={bleConnected ? handleDisconnect : handleConnect}
             disabled={scanning}
+            activeOpacity={0.8}
           >
+            <Feather name={bleConnected ? "x" : "link"} size={18} color="#fff" />
             <Text style={styles.buttonText}>
-              {scanning ? 'Scanning...' : (bleConnected ? 'Disconnect' : 'Connect to ESP32')}
+              {scanning ? 'Looking for device...' : (bleConnected ? 'Disconnect ESP32' : 'Connect ESP32')}
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* Notification Access Card */}
+        {/* Permissions Card */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Notification Access</Text>
+          <View style={styles.cardHeader}>
+            <Feather name="shield" size={20} color="#cbd5e1" />
+            <Text style={styles.cardTitle}>System Access</Text>
+          </View>
           <View style={styles.statusRow}>
             <View style={[styles.statusDot, notifEnabled ? styles.dotGreen : styles.dotRed]} />
             <Text style={styles.statusText}>
-              {notifEnabled ? 'Granted' : 'Not Granted'}
+              {notifEnabled ? 'Notifications Synced' : 'Notifications Blocked'}
             </Text>
           </View>
           {!notifEnabled && (
@@ -281,64 +315,37 @@ export default function HomeScreen() {
               style={[styles.button, styles.buttonWarning]}
               onPress={() => {
                 NavigationNotificationModule.openNotificationSettings();
-                addLog('📱 Opening notification settings...');
+                addLog('Opening settings', 'settings', '#8b949e');
               }}
+              activeOpacity={0.8}
             >
-              <Text style={styles.buttonText}>Grant Notification Access</Text>
+              <Feather name="unlock" size={18} color="#fff" />
+              <Text style={styles.buttonText}>Grant Access</Text>
             </TouchableOpacity>
           )}
-          <Text style={styles.cardHint}>
-            Required to read Google Maps navigation notifications
-          </Text>
         </View>
 
-        {/* Current Navigation Card */}
+        {/* Logs */}
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Navigation</Text>
-          {currentNav ? (
-            <View style={styles.navInfo}>
-              <View style={styles.navRow}>
-                <Text style={styles.navLabel}>Next turn:</Text>
-                <Text style={styles.navValue}>{currentNav.title || '—'}</Text>
-              </View>
-              <View style={styles.navRow}>
-                <Text style={styles.navLabel}>Instruction:</Text>
-                <Text style={styles.navValue}>{currentNav.directions || '—'}</Text>
-              </View>
-              <View style={styles.navRow}>
-                <Text style={styles.navLabel}>Duration:</Text>
-                <Text style={styles.navValue}>{currentNav.duration || '—'}</Text>
-              </View>
-              <View style={styles.navRow}>
-                <Text style={styles.navLabel}>Distance:</Text>
-                <Text style={styles.navValue}>{currentNav.distance || '—'}</Text>
-              </View>
-              <View style={styles.navRow}>
-                <Text style={styles.navLabel}>ETA:</Text>
-                <Text style={styles.navValue}>{currentNav.eta || '—'}</Text>
-              </View>
-            </View>
-          ) : (
-            <Text style={styles.navInactive}>
-              Start navigation in Google Maps to see data here
-            </Text>
-          )}
-        </View>
-
-        {/* Logs Card */}
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Activity Log</Text>
+          <View style={styles.cardHeader}>
+            <Feather name="terminal" size={20} color="#cbd5e1" />
+            <Text style={styles.cardTitle}>Activity Stream</Text>
+          </View>
           <View style={styles.logContainer}>
             {logs.map((log, i) => (
-              <Text key={i} style={styles.logEntry}>{log}</Text>
+              <View key={i} style={styles.logRow}>
+                <Feather name={log.icon as any} size={14} color={log.color} style={{marginTop: 2}} />
+                <Text style={styles.logText}>{log.msg}</Text>
+              </View>
             ))}
             {logs.length === 0 && (
-              <Text style={styles.logEmpty}>No activity yet</Text>
+              <Text style={styles.logEmptyText}>System ready</Text>
             )}
           </View>
         </View>
+
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -346,138 +353,206 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0d1117',
+    backgroundColor: '#0f172a',
   },
   header: {
-    paddingTop: 56,
-    paddingBottom: 16,
-    paddingHorizontal: 20,
-    backgroundColor: '#161b22',
-    borderBottomWidth: 1,
-    borderBottomColor: '#21262d',
+    paddingTop: Platform.OS === 'android' ? 40 : 20,
+    paddingBottom: 24,
+    paddingHorizontal: 24,
+    backgroundColor: '#0f172a',
+  },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   headerTitle: {
     fontSize: 28,
-    fontWeight: 'bold',
-    color: '#e6edf3',
+    fontWeight: '800',
+    color: '#f8fafc',
+    letterSpacing: -0.5,
   },
   headerSubtitle: {
-    fontSize: 14,
-    color: '#8b949e',
-    marginTop: 4,
+    fontSize: 15,
+    color: '#94a3b8',
+    marginTop: 6,
+    fontWeight: '500',
   },
   content: {
     flex: 1,
   },
   contentInner: {
-    padding: 16,
-    paddingBottom: 40,
+    padding: 20,
+    gap: 20,
+    paddingBottom: 60,
   },
   card: {
-    backgroundColor: '#161b22',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
+    backgroundColor: '#1e293b',
+    borderRadius: 20,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 5,
     borderWidth: 1,
-    borderColor: '#21262d',
+    borderColor: '#334155',
+  },
+  highlightCard: {
+    backgroundColor: '#1e293b',
+    borderColor: '#3b82f6',
+    borderWidth: 1,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 16,
   },
   cardTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#e6edf3',
-    marginBottom: 12,
-  },
-  cardHint: {
-    fontSize: 12,
-    color: '#8b949e',
-    marginTop: 8,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#f8fafc',
   },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 20,
+    backgroundColor: '#0f172a',
+    padding: 12,
+    borderRadius: 12,
   },
   statusDot: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    marginRight: 8,
+    marginRight: 12,
   },
-  dotGreen: {
-    backgroundColor: '#3fb950',
-  },
-  dotRed: {
-    backgroundColor: '#f85149',
-  },
+  dotGreen: { backgroundColor: '#10b981', shadowColor: '#10b981', shadowOpacity: 0.5, shadowRadius: 4, shadowOffset: {width: 0, height: 0} },
+  dotRed: { backgroundColor: '#ef4444', shadowColor: '#ef4444', shadowOpacity: 0.5, shadowRadius: 4, shadowOffset: {width: 0, height: 0} },
+  dotGray: { backgroundColor: '#64748b' },
   statusText: {
     fontSize: 15,
-    color: '#c9d1d9',
-  },
-  button: {
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    alignItems: 'center',
-  },
-  buttonPrimary: {
-    backgroundColor: '#238636',
-  },
-  buttonDanger: {
-    backgroundColor: '#da3633',
-  },
-  buttonWarning: {
-    backgroundColor: '#d29922',
-  },
-  buttonDisabled: {
-    backgroundColor: '#30363d',
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 15,
+    color: '#cbd5e1',
     fontWeight: '600',
   },
-  navInfo: {
+  button: {
+    borderRadius: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
   },
-  navRow: {
+  buttonPrimary: { backgroundColor: '#3b82f6' },
+  buttonDanger: { backgroundColor: '#ef4444' },
+  buttonWarning: { backgroundColor: '#f59e0b' },
+  buttonDisabled: { backgroundColor: '#334155' },
+  buttonText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  navActiveContainer: {
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    padding: 16,
+  },
+  navTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    marginBottom: 16,
+  },
+  iconBox: {
+    width: 64,
+    height: 64,
+    backgroundColor: '#2563eb',
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#2563eb',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+  },
+  navPrimaryInfo: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  navTitle: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#f8fafc',
+    marginBottom: 4,
+  },
+  navDirections: {
+    fontSize: 15,
+    color: '#cbd5e1',
+    lineHeight: 20,
+  },
+  navStatsRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: '#21262d',
+    borderTopWidth: 1,
+    borderTopColor: '#334155',
+    paddingTop: 16,
   },
-  navLabel: {
-    fontSize: 14,
-    color: '#8b949e',
-    flex: 1,
+  navStatItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
-  navValue: {
+  navStatText: {
     fontSize: 14,
-    color: '#e6edf3',
-    flex: 2,
-    textAlign: 'right',
-    fontWeight: '500',
+    color: '#94a3b8',
+    fontWeight: '600',
   },
-  navInactive: {
-    fontSize: 14,
-    color: '#484f58',
-    fontStyle: 'italic',
-    textAlign: 'center',
-    paddingVertical: 16,
+  navEmptyContainer: {
+    paddingVertical: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderStyle: 'dashed',
+  },
+  navEmptyText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#94a3b8',
+    marginTop: 12,
+  },
+  navEmptySub: {
+    fontSize: 13,
+    color: '#64748b',
+    marginTop: 4,
   },
   logContainer: {
+    backgroundColor: '#0f172a',
+    padding: 12,
+    borderRadius: 12,
     maxHeight: 200,
   },
-  logEntry: {
-    fontSize: 11,
-    color: '#8b949e',
-    fontFamily: Platform.OS === 'android' ? 'monospace' : 'Menlo',
-    paddingVertical: 2,
+  logRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    marginBottom: 6,
   },
-  logEmpty: {
+  logText: {
     fontSize: 12,
-    color: '#484f58',
-    textAlign: 'center',
-    paddingVertical: 8,
+    color: '#94a3b8',
+    fontFamily: Platform.OS === 'android' ? 'monospace' : 'Menlo',
+    flex: 1,
   },
+  logEmptyText: {
+    fontSize: 13,
+    color: '#64748b',
+    textAlign: 'center',
+    paddingVertical: 12,
+    fontStyle: 'italic',
+  }
 });

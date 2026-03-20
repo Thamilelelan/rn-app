@@ -83,6 +83,7 @@ function nullTerminated(str) {
  * @param {string} nav.eta - Estimated time of arrival (e.g., "10:35")
  * @param {string} nav.directions - Current street or instruction (e.g., "Church Street")
  * @param {string} nav.speed - Current speed (e.g., "45 km/h"), optional
+ * @param {number|null} iconId - ID mapping to the current icon sent to the display
  * @returns {Buffer} Complete navigation packet
  */
 export function buildNavigationPacket({
@@ -92,12 +93,17 @@ export function buildNavigationPacket({
   eta = '',
   directions = '',
   speed = '',
-} = {}) {
-  // Fixed header bytes: hasIcon=0, isNavigation=1, iconCRC=0x00000000
+} = {}, iconId = null) {
+  // Fixed header bytes: hasIcon=0/1, isNavigation=1, iconCRC
+  const hasIcon = iconId !== null ? 0x01 : 0x00;
+  const crcList = iconId !== null ? 
+    [(iconId >> 24) & 0xFF, (iconId >> 16) & 0xFF, (iconId >> 8) & 0xFF, iconId & 0xFF] :
+    [0x00, 0x00, 0x00, 0x00];
+
   const fixedHeader = Buffer.from([
-    0x00,                         // hasIcon: false (we don't send icons)
+    hasIcon,                      // hasIcon: true/false
     0x01,                         // isNavigation: true
-    0x00, 0x00, 0x00, 0x00,      // iconCRC: 0 (no icon)
+    ...crcList,                   // iconCRC
   ]);
 
   // Null-terminated string fields in order: title, duration, distance, eta, directions, speed
@@ -112,6 +118,32 @@ export function buildNavigationPacket({
 
   const payload = Buffer.concat([fixedHeader, strings]);
   return buildPacket(CMD_NAVIGATION, NAV_DATA, payload);
+}
+
+/**
+ * Build icon data packets (command 0xEE).
+ * Sending a 48x48 1bpp icon (288 bytes) requires three 0xEE packets containing 96 bytes each.
+ * @param {number} iconId - ID of the icon to be used as CRC
+ * @param {Uint8Array} iconData - 288-byte buffer containing the raw bitmap
+ * @returns {Buffer[]} Array of 3 complete 0xEE packets
+ */
+export function buildNavigationIconPackets(iconId, iconData) {
+  const CMD_NAV_ICON = 0xEE;
+  const packets = [];
+  
+  for (let pos = 0; pos < 3; pos++) {
+    const crcList = [(iconId >> 24) & 0xFF, (iconId >> 16) & 0xFF, (iconId >> 8) & 0xFF, iconId & 0xFF];
+    const payload = Buffer.concat([
+      Buffer.from([
+        pos,          // byte[6]
+        ...crcList,   // byte[7..10]
+      ]),
+      Buffer.from(iconData.subarray(pos * 96, (pos + 1) * 96)) // byte[11..106]
+    ]);
+    packets.push(buildPacket(CMD_NAV_ICON, 0x80, payload));
+  }
+  
+  return packets;
 }
 
 /**
